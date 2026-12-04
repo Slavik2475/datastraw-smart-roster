@@ -21,6 +21,9 @@ services:
         sync: false
       - key: N8N_BASE_URL
         sync: false
+      # AI workflows take a few seconds; 5s was too tight for the LLM hops.
+      - key: N8N_TIMEOUT
+        value: "30"
       # Neon Postgres connection string (direct host, ?sslmode=require).
       - key: DATABASE_URL
         sync: false

@@ -17,7 +17,7 @@ env = environ.Env(
     CORS_ALLOWED_ORIGINS=(list, ["http://localhost:5173", "http://127.0.0.1:5173"]),
     CSRF_TRUSTED_ORIGINS=(list, []),
     N8N_BASE_URL=(str, ""),
-    N8N_TIMEOUT=(int, 5),
+    N8N_TIMEOUT=(int, 30),
 )
 
 environ.Env.read_env(BASE_DIR / ".env")
