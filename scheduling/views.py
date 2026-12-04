@@ -10,6 +10,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from automation.services import (
+    analyze_leave_impact,
+    analyze_month,
     analyze_roster,
     explain_conflict,
     notify_roster_generated,
@@ -77,6 +79,28 @@ class LeaveViewSet(viewsets.ModelViewSet):
         if params.get("status"):
             queryset = queryset.filter(status=params["status"].upper())
         return queryset
+
+    @action(detail=True, methods=["post"], url_path="impact-analysis")
+    def impact_analysis(self, request, pk=None):
+        """POST /api/leaves/:id/impact-analysis/ -> n8n leave assistant."""
+        leave = self.get_object()
+        result = analyze_leave_impact(
+            leave,
+            reason=str(request.data.get("reason", "")),
+            leave_type=request.data.get("type") or None,
+        )
+        return Response(
+            {
+                "request_id": leave.id,
+                "employee": {"id": leave.employee_id, "name": leave.employee.name},
+                "leave": {
+                    "start_date": leave.start_date.isoformat(),
+                    "end_date": leave.end_date.isoformat(),
+                    "type": leave.type,
+                },
+                **result,
+            }
+        )
 
 
 class CompOffViewSet(viewsets.ModelViewSet):
@@ -303,6 +327,20 @@ class RosterViewSet(viewsets.ReadOnlyModelViewSet):
         result = explain_conflict(conflict)
         payload = {"conflict": ConflictSerializer(conflict).data, **result}
         return Response(payload)
+
+    @action(detail=True, methods=["post"], url_path="monthly-report")
+    def monthly_report(self, request, pk=None):
+        """POST /api/rosters/:id/monthly-report/ -> n8n operations report."""
+        roster = self.get_object()
+        result = analyze_month(roster)
+        return Response(
+            {
+                "report_id": roster.id,
+                "month": roster.month,
+                "year": roster.year,
+                **result,
+            }
+        )
 
     @action(detail=True, methods=["post"], url_path="ai-analysis")
     def ai_analysis(self, request, pk=None):

@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_EVENT_PATH = "/webhook/roster-events"
 DEFAULT_EXPLAIN_PATH = "/webhook/conflict-explain"
 DEFAULT_ANALYSIS_PATH = "/webhook/roster-ai-analysis"
+DEFAULT_LEAVE_PATH = "/webhook/roster-ai-leave-analysis"
+DEFAULT_MONTHLY_REPORT_PATH = "/webhook/roster-ai-monthly-report"
 
 
 def is_configured():
@@ -126,43 +128,15 @@ def explain_conflict(conflict):
     return {"available": True, "explanation": conflict.ai_explanation}
 
 
-def build_analysis_payload(roster):
-    """Build the roster-ai-analysis input contract for a roster."""
-    conflicts = []
-    for conflict in (
-        roster.conflicts.filter(resolved=False)
-        .select_related("employee", "process")
-        .order_by("date", "severity", "code")
-    ):
-        item = {"type": conflict.code}
-        if conflict.employee_id:
-            item["employee"] = conflict.employee.name
-        if conflict.process_id:
-            item["process"] = conflict.process.name
-        item["date"] = conflict.date.isoformat()
-        item["description"] = conflict.message
-        conflicts.append(item)
-    return {
-        "roster_id": roster.id,
-        "month": roster.month,
-        "year": roster.year,
-        "conflicts": conflicts,
-    }
-
-
-def analyze_roster(roster):
-    """Send the roster's open conflicts to n8n and return its analysis block."""
+def _analyze(kind, payload, path, key):
+    """POST an analysis payload and return n8n's ``key`` block, never raising."""
     if not is_configured():
         return {
             "available": False,
             "detail": "n8n is not configured; AI analysis is unavailable.",
         }
 
-    event = post(
-        "roster.ai_analysis",
-        build_analysis_payload(roster),
-        path=getattr(settings, "N8N_ANALYSIS_PATH", None) or DEFAULT_ANALYSIS_PATH,
-    )
+    event = post(kind, payload, path=path)
     if event.status != AutomationEvent.SENT:
         return {
             "available": False,
@@ -171,15 +145,52 @@ def analyze_roster(roster):
         }
 
     response = event.response if isinstance(event.response, dict) else {}
-    analysis = response.get("analysis")
-    if not isinstance(analysis, dict) or not analysis:
+    result = response.get(key)
+    if not isinstance(result, dict) or not result:
         return {
             "available": False,
             "event": event.id,
-            "detail": "n8n returned no analysis.",
+            "detail": f"n8n returned no {key}.",
         }
 
-    return {"available": True, "event": event.id, "analysis": analysis}
+    return {"available": True, "event": event.id, key: result}
+
+
+def analyze_roster(roster):
+    """Send the roster's open conflicts to n8n and return its analysis block."""
+    from .payloads import roster_analysis_payload
+
+    return _analyze(
+        "roster.ai_analysis",
+        roster_analysis_payload(roster),
+        getattr(settings, "N8N_ANALYSIS_PATH", None) or DEFAULT_ANALYSIS_PATH,
+        "analysis",
+    )
+
+
+def analyze_leave_impact(leave, *, reason="", leave_type=None):
+    """Send a leave request's impact to n8n and return its analysis block."""
+    from .payloads import leave_impact_payload
+
+    return _analyze(
+        "leave.ai_analysis",
+        leave_impact_payload(leave, reason=reason, leave_type=leave_type),
+        getattr(settings, "N8N_LEAVE_PATH", None) or DEFAULT_LEAVE_PATH,
+        "analysis",
+    )
+
+
+def analyze_month(roster):
+    """Send a month's operations summary to n8n and return its report block."""
+    from .payloads import monthly_report_payload
+
+    return _analyze(
+        "roster.monthly_report",
+        monthly_report_payload(roster),
+        getattr(settings, "N8N_MONTHLY_REPORT_PATH", None)
+        or DEFAULT_MONTHLY_REPORT_PATH,
+        "report",
+    )
 
 
 def send_summary(roster):

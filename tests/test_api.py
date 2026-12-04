@@ -219,6 +219,136 @@ def test_ai_analysis_sends_contract_and_returns_output(api, happy_world, monkeyp
     assert {"type", "date", "description"} <= set(item)
 
 
+def test_leave_impact_analysis_sends_contract(api, happy_world, monkeypatch, settings):
+    from automation import services as automation_services
+    from automation.models import AutomationEvent
+    from scheduling.models import Leave
+
+    settings.N8N_BASE_URL = "http://n8n.test"
+    settings.N8N_LEAVE_PATH = "/webhook/roster-ai-leave-analysis"
+    captured = {}
+
+    def fake_post(kind, payload, path=None):
+        captured["payload"] = payload
+        captured["path"] = path
+        return AutomationEvent(
+            kind=kind,
+            payload=payload,
+            status=AutomationEvent.SENT,
+            response={
+                "success": True,
+                "request_id": payload["request_id"],
+                "analysis": {
+                    "summary": "Leave affects coverage",
+                    "backup_recommendations": [],
+                    "uncovered_dates": [],
+                    "priority": "High",
+                    "manager_review_required": True,
+                },
+            },
+        )
+
+    monkeypatch.setattr(automation_services, "post", fake_post)
+
+    brand, process, employees = happy_world
+    roster = generate_roster(2025, 6)
+    working = roster.entries.filter(status=RosterEntry.WORKING, date=TUESDAY).first()
+    leaver = working.employee
+    leave = Leave.objects.create(
+        employee=leaver,
+        start_date=TUESDAY,
+        end_date=TUESDAY,
+        status=Leave.APPROVED,
+    )
+
+    response = api.post(
+        f"/api/leaves/{leave.id}/impact-analysis/",
+        {"reason": "Personal work", "type": "CASUAL"},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["available"] is True
+    assert response.json()["analysis"]["manager_review_required"] is True
+
+    payload = captured["payload"]
+    assert captured["path"] == "/webhook/roster-ai-leave-analysis"
+    assert payload["request_id"] == leave.id
+    assert payload["employee"] == {"id": leaver.id, "name": leaver.name}
+    assert payload["leave"] == {
+        "start_date": TUESDAY.isoformat(),
+        "end_date": TUESDAY.isoformat(),
+        "type": "CASUAL",
+        "reason": "Personal work",
+    }
+    assert payload["affected_assignments"]
+    assignment = payload["affected_assignments"][0]
+    assert set(assignment) == {
+        "brand",
+        "process",
+        "date",
+        "shift",
+        "required_staff",
+        "currently_assigned",
+    }
+    assert assignment["date"] == TUESDAY.isoformat()
+    assert assignment["brand"] == brand.name
+    assert assignment["process"] == process.name
+    assert all(
+        candidate["id"] != leaver.id for candidate in payload["backup_candidates"]
+    )
+
+
+def test_monthly_report_sends_contract(api, happy_world, monkeypatch, settings):
+    from automation import services as automation_services
+    from automation.models import AutomationEvent
+
+    settings.N8N_BASE_URL = "http://n8n.test"
+    captured = {}
+
+    def fake_post(kind, payload, path=None):
+        captured["payload"] = payload
+        captured["path"] = path
+        return AutomationEvent(
+            kind=kind,
+            payload=payload,
+            status=AutomationEvent.SENT,
+            response={
+                "success": True,
+                "report_id": payload["report_id"],
+                "month": payload["month"],
+                "year": payload["year"],
+                "report": {"executive_summary": "Adequate", "overall_status": "OK"},
+            },
+        )
+
+    monkeypatch.setattr(automation_services, "post", fake_post)
+
+    roster = generate_roster(2025, 6)
+    response = api.post(f"/api/rosters/{roster.id}/monthly-report/")
+    assert response.status_code == 200, response.content
+    assert response.json()["available"] is True
+    assert response.json()["report"]["overall_status"] == "OK"
+
+    payload = captured["payload"]
+    assert captured["path"] == "/webhook/roster-ai-monthly-report"
+    assert payload["report_id"] == roster.id
+    assert payload["month"] == 6 and payload["year"] == 2025
+    assert payload["total_employees"] == 3
+    assert payload["total_assignments"] == (
+        payload["completed_assignments"] + payload["unfilled_assignments"]
+    )
+    assert 0 <= payload["coverage_rate"] <= 100
+    assert payload["employee_workload"]
+    assert payload["brand_performance"]
+    assert all(
+        set(row) == {"brand", "required", "assigned", "unfilled"}
+        for row in payload["brand_performance"]
+    )
+    assert all(
+        set(row) == {"process", "unfilled"} for row in payload["process_performance"]
+    )
+
+
 def test_ai_analysis_degrades_when_n8n_unconfigured(api, happy_world, settings):
     settings.N8N_BASE_URL = ""
     roster = generate_roster(2025, 6)

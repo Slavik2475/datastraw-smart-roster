@@ -168,6 +168,12 @@ N8N_TIMEOUT = env("N8N_TIMEOUT")
 N8N_ANALYSIS_PATH = env.str(
     "N8N_ANALYSIS_PATH", default="/webhook/roster-ai-analysis"
 )
+N8N_LEAVE_PATH = env.str(
+    "N8N_LEAVE_PATH", default="/webhook/roster-ai-leave-analysis"
+)
+N8N_MONTHLY_REPORT_PATH = env.str(
+    "N8N_MONTHLY_REPORT_PATH", default="/webhook/roster-ai-monthly-report"
+)
 
 LOGGING = {
     "version": 1,
