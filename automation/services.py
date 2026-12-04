@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_EVENT_PATH = "/webhook/roster-events"
 DEFAULT_EXPLAIN_PATH = "/webhook/conflict-explain"
-DEFAULT_ANALYSIS_PATH = "/webhook/roster-ai-analysis"
+DEFAULT_EXPLAINER_PATH = "/webhook/roster-ai-analysis"
 DEFAULT_LEAVE_PATH = "/webhook/roster-ai-leave-analysis"
 DEFAULT_MONTHLY_REPORT_PATH = "/webhook/roster-ai-monthly-report"
 
@@ -156,14 +156,14 @@ def _analyze(kind, payload, path, key):
     return {"available": True, "event": event.id, key: result}
 
 
-def analyze_roster(roster):
-    """Send the roster's open conflicts to n8n and return its analysis block."""
+def explain_roster_conflicts(roster):
+    """Send the roster's open conflicts to the Conflict Explainer workflow."""
     from .payloads import roster_analysis_payload
 
     return _analyze(
-        "roster.ai_analysis",
+        "roster.conflict_explainer",
         roster_analysis_payload(roster),
-        getattr(settings, "N8N_ANALYSIS_PATH", None) or DEFAULT_ANALYSIS_PATH,
+        getattr(settings, "N8N_EXPLAINER_PATH", None) or DEFAULT_EXPLAINER_PATH,
         "analysis",
     )
 

@@ -12,8 +12,8 @@ from rest_framework.views import APIView
 from automation.services import (
     analyze_leave_impact,
     analyze_month,
-    analyze_roster,
     explain_conflict,
+    explain_roster_conflicts,
     notify_roster_generated,
     send_summary,
 )
@@ -84,10 +84,11 @@ class LeaveViewSet(viewsets.ModelViewSet):
     def impact_analysis(self, request, pk=None):
         """POST /api/leaves/:id/impact-analysis/ -> n8n leave assistant."""
         leave = self.get_object()
+        leave_type = request.data.get("type") or leave.type
         result = analyze_leave_impact(
             leave,
             reason=str(request.data.get("reason", "")),
-            leave_type=request.data.get("type") or None,
+            leave_type=leave_type,
         )
         return Response(
             {
@@ -96,7 +97,7 @@ class LeaveViewSet(viewsets.ModelViewSet):
                 "leave": {
                     "start_date": leave.start_date.isoformat(),
                     "end_date": leave.end_date.isoformat(),
-                    "type": leave.type,
+                    "type": leave_type,
                 },
                 **result,
             }
@@ -342,11 +343,11 @@ class RosterViewSet(viewsets.ReadOnlyModelViewSet):
             }
         )
 
-    @action(detail=True, methods=["post"], url_path="ai-analysis")
-    def ai_analysis(self, request, pk=None):
-        """POST /api/rosters/:id/ai-analysis/ -> n8n roster-ai-analysis."""
+    @action(detail=True, methods=["post"], url_path="conflict-explainer")
+    def conflict_explainer(self, request, pk=None):
+        """POST /api/rosters/:id/conflict-explainer/ -> Roster AI Conflict Explainer."""
         roster = self.get_object()
-        result = analyze_roster(roster)
+        result = explain_roster_conflicts(roster)
         return Response(
             {
                 "roster_id": roster.id,

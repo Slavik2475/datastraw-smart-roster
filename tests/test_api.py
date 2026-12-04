@@ -179,7 +179,7 @@ def test_ai_analysis_sends_contract_and_returns_output(api, happy_world, monkeyp
     from automation.models import AutomationEvent
 
     settings.N8N_BASE_URL = "http://n8n.test"
-    settings.N8N_ANALYSIS_PATH = "/webhook/roster-ai-analysis"
+    settings.N8N_EXPLAINER_PATH = "/webhook/roster-ai-analysis"
     captured = {}
 
     def fake_post(kind, payload, path=None):
@@ -204,7 +204,7 @@ def test_ai_analysis_sends_contract_and_returns_output(api, happy_world, monkeyp
     conflict = roster.conflicts.first()
     assert conflict is not None
 
-    response = api.post(f"/api/rosters/{roster.id}/ai-analysis/")
+    response = api.post(f"/api/rosters/{roster.id}/conflict-explainer/")
     assert response.status_code == 200, response.content
     body = response.json()
     assert body["available"] is True
@@ -352,7 +352,7 @@ def test_monthly_report_sends_contract(api, happy_world, monkeypatch, settings):
 def test_ai_analysis_degrades_when_n8n_unconfigured(api, happy_world, settings):
     settings.N8N_BASE_URL = ""
     roster = generate_roster(2025, 6)
-    response = api.post(f"/api/rosters/{roster.id}/ai-analysis/")
+    response = api.post(f"/api/rosters/{roster.id}/conflict-explainer/")
     assert response.status_code == 200
     assert response.json()["available"] is False
 
