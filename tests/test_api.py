@@ -1,0 +1,182 @@
+from datetime import date
+
+import pytest
+from rest_framework.test import APIClient
+
+from brands.models import OperatingCalendar
+from scheduling.models import Conflict, Roster, RosterEntry
+from scheduling.services.changes import apply_resolution, mark_unavailable, suggest_resolutions
+from scheduling.services.scheduler import generate_roster
+
+from .conftest import TUESDAY, make_assignment, make_brand, make_employee, make_process, make_shift
+
+
+@pytest.fixture
+def api():
+    return APIClient()
+
+
+@pytest.fixture
+def happy_world(calendar_365):
+    brand = make_brand("API Co", calendar_365)
+    process = make_process(brand)
+    make_shift(process)
+    employees = [make_employee(f"API {index}") for index in range(3)]
+    for employee in employees:
+        make_assignment(employee, brand, process)
+    return brand, process, employees
+
+
+@pytest.mark.django_db
+def test_health(api):
+    response = api.get("/api/health/")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+def test_generate_and_list_entries(api, happy_world):
+    response = api.post("/api/rosters/generate/", {"year": 2025, "month": 6}, format="json")
+    assert response.status_code == 201, response.content
+    roster_id = response.json()["id"]
+
+    entries = api.get(f"/api/rosters/{roster_id}/entries/?view=company")
+    assert entries.status_code == 200
+    assert len(entries.json()) > 0
+
+    employee_id = happy_world[2][0].id
+    filtered = api.get(
+        f"/api/rosters/{roster_id}/entries/?view=employee&id={employee_id}"
+    )
+    assert filtered.status_code == 200
+    assert all(row["employee"] == employee_id for row in filtered.json())
+
+
+def test_manual_edit_rejects_ineligible_and_accepts_valid(api, happy_world):
+    brand, process, employees = happy_world
+    roster = generate_roster(2025, 6)
+    entry = roster.entries.filter(status=RosterEntry.WORKING, date=TUESDAY).first()
+
+    from scheduling.models import Leave
+
+    Leave.objects.create(
+        employee=employees[2],
+        start_date=entry.date,
+        end_date=entry.date,
+        status=Leave.APPROVED,
+    )
+    response = api.patch(
+        f"/api/rosters/{roster.id}/entries/{entry.id}/",
+        {"employee": employees[2].id, "status": "WORKING", "process": process.id},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "leave" in response.json()["reasons"]
+
+    other = next(
+        candidate
+        for candidate in employees
+        if candidate.id != entry.employee_id and candidate.id != employees[2].id
+    )
+    valid = api.patch(
+        f"/api/rosters/{roster.id}/entries/{entry.id}/",
+        {"employee": other.id, "status": "WORKING", "process": process.id},
+        format="json",
+    )
+    assert valid.status_code == 200, valid.content
+    assert valid.json()["entry"]["employee"] == other.id
+    assert valid.json()["entry"]["is_manual_override"] is True
+
+
+def test_publish_blocks_on_mandatory_conflicts(api, calendar_365):
+    brand = make_brand("Publish Co", calendar_365)
+    process = make_process(brand, default_min_staff=2)
+    make_shift(process)
+    employee = make_employee("Publish Worker")
+    make_assignment(employee, brand, process)
+
+    api.post("/api/rosters/generate/", {"year": 2025, "month": 6}, format="json")
+    roster = Roster.objects.get(year=2025, month=6)
+    blocked = api.post(f"/api/rosters/{roster.id}/publish/")
+    assert blocked.status_code == 400
+    assert blocked.json()["open_mandatory"] > 0
+
+    roster.conflicts.update(resolved=True)
+    published = api.post(f"/api/rosters/{roster.id}/publish/")
+    assert published.status_code == 200
+    assert published.json()["status"] == "PUBLISHED"
+
+
+def test_export_csv(api, happy_world):
+    roster = generate_roster(2025, 6)
+    response = api.get(f"/api/rosters/{roster.id}/export/?format=csv")
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("text/csv")
+    body = response.content.decode()
+    assert body.splitlines()[0] == "date,employee,brand,process,shift,status,note"
+
+
+def test_unavailability_marks_gap_and_resolution_fills_it(api, happy_world):
+    brand, process, employees = happy_world
+    roster = generate_roster(2025, 6)
+    entry = roster.entries.filter(
+        status=RosterEntry.WORKING, date=TUESDAY
+    ).first()
+    assert entry is not None
+    employee = entry.employee
+
+    response = api.post(
+        f"/api/employees/{employee.id}/unavailability/",
+        {"start_date": TUESDAY.isoformat(), "end_date": TUESDAY.isoformat()},
+        format="json",
+    )
+    assert response.status_code == 201, response.content
+    payload = response.json()
+    assert payload["removed_entries"]
+    assert payload["gaps"]
+    assert payload["gaps"][0]["severity"] == "MANDATORY"
+
+    suggestions = api.get(
+        f"/api/rosters/{roster.id}/suggestions/?date={TUESDAY.isoformat()}&process={process.id}"
+    )
+    assert suggestions.status_code == 200
+    candidates = suggestions.json()
+    assert candidates
+    assert all(candidate["employee"] != employee.id for candidate in candidates)
+
+    replacement = candidates[0]["employee"]
+    applied = api.post(
+        f"/api/rosters/{roster.id}/apply-resolution/",
+        {
+            "date": TUESDAY.isoformat(),
+            "process": process.id,
+            "employee": replacement,
+        },
+        format="json",
+    )
+    assert applied.status_code == 200, applied.content
+    assert applied.json()["entry"]["is_manual_override"] is True
+    assert not roster.conflicts.filter(date=TUESDAY, code=Conflict.COVERAGE_GAP).exists()
+
+
+def test_weekly_off_swap_suggestion(happy_world):
+    brand, process, employees = happy_world
+    roster = generate_roster(2025, 6)
+    sunday = date(2025, 6, 1)
+    suggestions = suggest_resolutions(roster, sunday, process)
+    assert isinstance(suggestions, list)
+
+
+def test_apply_resolution_rejects_ineligible(happy_world):
+    brand, process, employees = happy_world
+    roster = generate_roster(2025, 6)
+    outsider = make_employee("Unassigned Outsider")
+    with pytest.raises(ValueError):
+        apply_resolution(roster, date(2025, 6, 4), process, outsider)
+
+
+def test_mark_unavailable_validates_dates(happy_world):
+    brand, process, employees = happy_world
+    with pytest.raises(ValueError):
+        mark_unavailable(
+            employees[0], date(2025, 6, 5), date(2025, 6, 4)
+        )
