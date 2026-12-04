@@ -165,6 +165,9 @@ if not DEBUG:
 # degrades gracefully instead of failing.
 N8N_BASE_URL = env("N8N_BASE_URL").rstrip("/")
 N8N_TIMEOUT = env("N8N_TIMEOUT")
+N8N_ANALYSIS_PATH = env.str(
+    "N8N_ANALYSIS_PATH", default="/webhook/roster-ai-analysis"
+)
 
 LOGGING = {
     "version": 1,

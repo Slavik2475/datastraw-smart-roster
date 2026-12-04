@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_EVENT_PATH = "/webhook/roster-events"
 DEFAULT_EXPLAIN_PATH = "/webhook/conflict-explain"
+DEFAULT_ANALYSIS_PATH = "/webhook/roster-ai-analysis"
 
 
 def is_configured():
@@ -123,6 +124,62 @@ def explain_conflict(conflict):
     conflict.ai_explanation = str(explanation)
     conflict.save(update_fields=["ai_explanation"])
     return {"available": True, "explanation": conflict.ai_explanation}
+
+
+def build_analysis_payload(roster):
+    """Build the roster-ai-analysis input contract for a roster."""
+    conflicts = []
+    for conflict in (
+        roster.conflicts.filter(resolved=False)
+        .select_related("employee", "process")
+        .order_by("date", "severity", "code")
+    ):
+        item = {"type": conflict.code}
+        if conflict.employee_id:
+            item["employee"] = conflict.employee.name
+        if conflict.process_id:
+            item["process"] = conflict.process.name
+        item["date"] = conflict.date.isoformat()
+        item["description"] = conflict.message
+        conflicts.append(item)
+    return {
+        "roster_id": roster.id,
+        "month": roster.month,
+        "year": roster.year,
+        "conflicts": conflicts,
+    }
+
+
+def analyze_roster(roster):
+    """Send the roster's open conflicts to n8n and return its analysis block."""
+    if not is_configured():
+        return {
+            "available": False,
+            "detail": "n8n is not configured; AI analysis is unavailable.",
+        }
+
+    event = post(
+        "roster.ai_analysis",
+        build_analysis_payload(roster),
+        path=getattr(settings, "N8N_ANALYSIS_PATH", None) or DEFAULT_ANALYSIS_PATH,
+    )
+    if event.status != AutomationEvent.SENT:
+        return {
+            "available": False,
+            "event": event.id,
+            "detail": "n8n is unreachable; try again when the tunnel is up.",
+        }
+
+    response = event.response if isinstance(event.response, dict) else {}
+    analysis = response.get("analysis")
+    if not isinstance(analysis, dict) or not analysis:
+        return {
+            "available": False,
+            "event": event.id,
+            "detail": "n8n returned no analysis.",
+        }
+
+    return {"available": True, "event": event.id, "analysis": analysis}
 
 
 def send_summary(roster):

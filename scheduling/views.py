@@ -9,7 +9,12 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from automation.services import explain_conflict, notify_roster_generated, send_summary
+from automation.services import (
+    analyze_roster,
+    explain_conflict,
+    notify_roster_generated,
+    send_summary,
+)
 from scheduling.models import (
     CompOff,
     Conflict,
@@ -298,6 +303,20 @@ class RosterViewSet(viewsets.ReadOnlyModelViewSet):
         result = explain_conflict(conflict)
         payload = {"conflict": ConflictSerializer(conflict).data, **result}
         return Response(payload)
+
+    @action(detail=True, methods=["post"], url_path="ai-analysis")
+    def ai_analysis(self, request, pk=None):
+        """POST /api/rosters/:id/ai-analysis/ -> n8n roster-ai-analysis."""
+        roster = self.get_object()
+        result = analyze_roster(roster)
+        return Response(
+            {
+                "roster_id": roster.id,
+                "month": roster.month,
+                "year": roster.year,
+                **result,
+            }
+        )
 
     # --- publish / export / summary --------------------------------------
     @action(detail=True, methods=["post"])

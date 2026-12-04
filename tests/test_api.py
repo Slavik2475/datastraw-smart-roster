@@ -174,6 +174,59 @@ def test_apply_resolution_rejects_ineligible(happy_world):
         apply_resolution(roster, date(2025, 6, 4), process, outsider)
 
 
+def test_ai_analysis_sends_contract_and_returns_output(api, happy_world, monkeypatch, settings):
+    from automation import services as automation_services
+    from automation.models import AutomationEvent
+
+    settings.N8N_BASE_URL = "http://n8n.test"
+    settings.N8N_ANALYSIS_PATH = "/webhook/roster-ai-analysis"
+    captured = {}
+
+    def fake_post(kind, payload, path=None):
+        captured["kind"] = kind
+        captured["payload"] = payload
+        captured["path"] = path
+        return AutomationEvent(
+            kind=kind,
+            payload=payload,
+            status=AutomationEvent.SENT,
+            response={
+                "success": True,
+                "roster_id": payload["roster_id"],
+                "analysis": {"summary": "Two issues", "priority": "High"},
+            },
+        )
+
+    monkeypatch.setattr(automation_services, "post", fake_post)
+
+    brand, process, employees = happy_world
+    roster = generate_roster(2025, 6)
+    conflict = roster.conflicts.first()
+    assert conflict is not None
+
+    response = api.post(f"/api/rosters/{roster.id}/ai-analysis/")
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body["available"] is True
+    assert body["analysis"]["priority"] == "High"
+
+    payload = captured["payload"]
+    assert captured["path"] == "/webhook/roster-ai-analysis"
+    assert payload["roster_id"] == roster.id
+    assert payload["month"] == 6 and payload["year"] == 2025
+    item = payload["conflicts"][0]
+    assert set(item) <= {"type", "employee", "process", "date", "description"}
+    assert {"type", "date", "description"} <= set(item)
+
+
+def test_ai_analysis_degrades_when_n8n_unconfigured(api, happy_world, settings):
+    settings.N8N_BASE_URL = ""
+    roster = generate_roster(2025, 6)
+    response = api.post(f"/api/rosters/{roster.id}/ai-analysis/")
+    assert response.status_code == 200
+    assert response.json()["available"] is False
+
+
 def test_mark_unavailable_validates_dates(happy_world):
     brand, process, employees = happy_world
     with pytest.raises(ValueError):
