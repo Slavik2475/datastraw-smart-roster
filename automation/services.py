@@ -21,6 +21,9 @@ DEFAULT_EXPLAINER_PATH = "/webhook/roster-ai-analysis"
 DEFAULT_LEAVE_PATH = "/webhook/roster-ai-leave-analysis"
 DEFAULT_MONTHLY_REPORT_PATH = "/webhook/roster-ai-monthly-report"
 
+# A 5xx means the workflow ran and failed (usually an AI node), so one retry.
+MAX_ATTEMPTS = 2
+
 
 def is_configured():
     return bool(settings.N8N_BASE_URL)
@@ -38,26 +41,43 @@ def post(kind, payload, path=DEFAULT_EVENT_PATH):
     if not target:
         return event
 
-    event.attempts += 1
-    request = urllib.request.Request(
-        target,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=settings.N8N_TIMEOUT) as response:
-            body = response.read().decode("utf-8").strip()
-        event.status = AutomationEvent.SENT
-        if body:
-            try:
-                event.response = json.loads(body)
-            except json.JSONDecodeError:
-                event.response = {"text": body}
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        logger.warning("n8n %s webhook failed: %s", kind, exc)
-        event.status = AutomationEvent.FAILED
-        event.last_error = str(exc)
+    body = ""
+    for attempt in range(MAX_ATTEMPTS):
+        event.attempts += 1
+        request = urllib.request.Request(
+            target,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=settings.N8N_TIMEOUT) as response:
+                body = response.read().decode("utf-8").strip()
+            event.status = AutomationEvent.SENT
+            break
+        except urllib.error.HTTPError as exc:
+            # 5xx comes from the workflow itself (an AI node hiccup); retry once.
+            retryable = exc.code >= 500 and attempt < MAX_ATTEMPTS - 1
+            logger.warning(
+                "n8n %s webhook returned %s%s",
+                kind,
+                exc.code,
+                "; retrying" if retryable else "",
+            )
+            event.status = AutomationEvent.FAILED
+            event.last_error = str(exc)
+            if not retryable:
+                break
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            logger.warning("n8n %s webhook failed: %s", kind, exc)
+            event.status = AutomationEvent.FAILED
+            event.last_error = str(exc)
+            break
+    if event.status == AutomationEvent.SENT and body:
+        try:
+            event.response = json.loads(body)
+        except json.JSONDecodeError:
+            event.response = {"text": body}
     event.save()
     return event
 

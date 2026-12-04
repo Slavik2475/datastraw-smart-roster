@@ -357,6 +357,45 @@ def test_ai_analysis_degrades_when_n8n_unconfigured(api, happy_world, settings):
     assert response.json()["available"] is False
 
 
+def test_webhook_retries_once_on_server_error(db, settings, monkeypatch):
+    """A failing AI node returns 5xx; one retry usually succeeds."""
+    import urllib.error
+
+    from automation import services as automation_services
+    from automation.models import AutomationEvent
+
+    settings.N8N_BASE_URL = "http://n8n.test"
+    settings.N8N_TIMEOUT = 5
+    calls = {"count": 0}
+
+    class FakeResponse:
+        def read(self):
+            return b'{"success": true, "analysis": {"summary": "ok"}}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise urllib.error.HTTPError(
+                "http://n8n.test/webhook/x", 500, "Internal Server Error", {}, None
+            )
+        return FakeResponse()
+
+    monkeypatch.setattr(automation_services.urllib.request, "urlopen", fake_urlopen)
+
+    event = automation_services.post("test.kind", {"a": 1}, path="/webhook/x")
+
+    assert calls["count"] == 2
+    assert event.status == AutomationEvent.SENT
+    assert event.attempts == 2
+    assert event.response["analysis"]["summary"] == "ok"
+
+
 def test_mark_unavailable_validates_dates(happy_world):
     brand, process, employees = happy_world
     with pytest.raises(ValueError):
