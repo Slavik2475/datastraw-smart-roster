@@ -24,7 +24,23 @@ environ.Env.read_env(BASE_DIR / ".env")
 
 SECRET_KEY = env("SECRET_KEY")
 DEBUG = env("DEBUG")
-ALLOWED_HOSTS = env("ALLOWED_HOSTS")
+
+
+def _parse_hosts(value: str) -> list[str]:
+    """Split a comma separated host list, tolerating full URLs by accident."""
+    hosts = []
+    for raw in value.split(","):
+        host = raw.strip()
+        if not host:
+            continue
+        host = host.removeprefix("https://").removeprefix("http://")
+        hosts.append(host.rstrip("/"))
+    return hosts
+
+
+ALLOWED_HOSTS = _parse_hosts(
+    env.str("ALLOWED_HOSTS", default="localhost,127.0.0.1,testserver")
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -125,6 +141,16 @@ REST_FRAMEWORK = {
 CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
 CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = env("CSRF_TRUSTED_ORIGINS")
+
+# Render injects the service's public hostname, so the deployed origin is always
+# trusted even when ALLOWED_HOSTS/CSRF_TRUSTED_ORIGINS are unset or stale.
+RENDER_EXTERNAL_HOSTNAME = env.str("RENDER_EXTERNAL_HOSTNAME", default="").strip()
+if RENDER_EXTERNAL_HOSTNAME:
+    if RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+    _render_origin = f"https://{RENDER_EXTERNAL_HOSTNAME}"
+    if _render_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_render_origin)
 CSRF_COOKIE_HTTPONLY = False
 SESSION_COOKIE_SAMESITE = "None" if not DEBUG else "Lax"
 CSRF_COOKIE_SAMESITE = "None" if not DEBUG else "Lax"
