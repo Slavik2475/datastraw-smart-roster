@@ -1,5 +1,47 @@
 # Datastraw Smart Roster Management System — Backend
 
+## AI Integration and Workflow Automation Using n8n
+
+We integrated n8n as a separate workflow orchestration layer to extend the roster management system with AI-assisted operational analysis.
+
+Rather than placing LLM calls directly inside the core scheduling engine, we use Django to communicate with n8n through webhook-based workflows.
+
+### Implemented Workflows
+
+**1. Roster AI Analysis**
+
+- Receives roster information and scheduling conflicts.
+- Processes conflict details through an LLM.
+- Generates explanations and operational insights.
+- Helps managers understand scheduling issues.
+
+**2. Leave AI Analysis**
+
+- Handles leave-related analysis.
+- Evaluates the operational implications of employee unavailability.
+- Supports understanding potential staffing and coverage issues.
+
+**3. Monthly AI Report**
+
+- Processes monthly roster information.
+- Generates summarized operational insights.
+- Helps managers review staffing and scheduling performance.
+
+### Technology
+
+- n8n for workflow orchestration.
+- gpt-oss-20b as the configured language model.
+- Django webhooks for backend-to-workflow communication.
+- PostgreSQL for persistent application data.
+
+### Why n8n?
+
+We chose n8n because it allows us to separate automation workflows from core application logic.
+
+This makes workflows easier to modify, extend and monitor without tightly coupling AI functionality to the scheduling engine.
+
+Most importantly, AI is an assistance layer. It does not independently assign employees, override scheduling constraints or approve leave.
+
 Django + DRF backend for the roster plan. Roster generation and validation are
 fully deterministic Python; n8n/AI is optional and fails gracefully.
 
